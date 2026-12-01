@@ -5,12 +5,12 @@
 #
 # Baixado pelo Terminal, o macOS não marca o CotAI como "baixado da internet": o "Iniciar CotAI"
 # abre com dois cliques, sem o aviso de "desenvolvedor não identificado".
-# Para testar: COTAI_ZIP (zip local), COTAI_PASTA, COTAI_CODIGO, COTAI_CHAVE_IA, COTAI_NAO_ABRIR=1, COTAI_SEM_ATALHO=1.
+# Para testar: COTAI_ZIP (zip local), COTAI_PASTA, COTAI_CODIGO, COTAI_CHAVE_IA, COTAI_NAO_ABRIR=1,
+# COTAI_SEM_ATALHO=1, COTAI_ENDERECO (outro painel).
 set -e
 
-ENDERECO="https://github.com/thaydeveloper/cotai-atualizacoes/releases/latest/download"
+ENDERECO="${COTAI_ENDERECO:-https://cotai-licencas.cotai-licencas.workers.dev/baixar}"
 PASTA="${COTAI_PASTA:-$HOME/CotAI}"
-ZIP="${COTAI_ZIP:-$ENDERECO/CotAI.zip}"
 INICIAR="$PASTA/Iniciar CotAI - Mac.command"
 
 abrir() {
@@ -27,12 +27,41 @@ else
   echo "Instalando o CotAI em $PASTA ..."
 fi
 
+# Código de cliente (controle de uso): o painel só entrega o CotAI a quem tem um código válido.
+# Consertando uma instalação, usa o código que já está no .env; instalando, pergunta (ou COTAI_CODIGO).
+codigo="${COTAI_CODIGO-}"
+if [ -z "${COTAI_CODIGO+definido}" ]; then
+  if [ -n "$ja_instalado" ] && [ -f "$PASTA/.env" ]; then
+    codigo=$(sed -n 's/^LICENCA=//p' "$PASTA/.env" | head -1)
+  elif [ -r /dev/tty ]; then
+    printf "Código de cliente do CotAI (ex.: COTAI-ABCD-2345; Enter se ainda não tiver): " > /dev/tty
+    read -r codigo < /dev/tty || codigo=""
+  fi
+fi
+codigo=$(printf '%s' "$codigo" | tr '[:lower:]' '[:upper:]' | tr -cd 'A-Z0-9-')
+
+# Identificador do computador (o mesmo que o CotAI calcula), para o painel conferir se o acesso vale.
+uuid=$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'"' '/IOPlatformUUID/{print $4; exit}')
+maquina=""
+[ -n "$uuid" ] && maquina=$(printf 'cotai-pc:%s' "$uuid" | shasum -a 256 | cut -c1-32)
+
+# De onde baixar: um zip local (só para testar) ou o painel, com o código e a máquina na URL.
+if [ -n "$COTAI_ZIP" ]; then
+  ZIP="$COTAI_ZIP"
+else
+  ZIP="$ENDERECO/CotAI.zip?codigo=$codigo&maquina=$maquina"
+fi
+
 temporaria=$(mktemp -d)
 trap 'rm -rf "$temporaria"' EXIT
 if [ -f "$ZIP" ]; then
   cp "$ZIP" "$temporaria/CotAI.zip"
 else
-  curl -fSL --progress-bar "$ZIP" -o "$temporaria/CotAI.zip"
+  if ! curl -fSL --progress-bar "$ZIP" -o "$temporaria/CotAI.zip"; then
+    echo
+    echo "Não consegui baixar o CotAI. Confira o código de cliente (LICENCA) com o suporte do CotAI e tente de novo."
+    exit 1
+  fi
 fi
 ditto -x -k "$temporaria/CotAI.zip" "$temporaria/extraido"
 [ -f "$temporaria/extraido/CotAI/src/main.py" ] || { echo "O pacote do CotAI veio incompleto. Tente de novo."; exit 1; }
@@ -46,13 +75,7 @@ fi
 xattr -dr com.apple.quarantine "$PASTA" 2>/dev/null || true
 chmod +x "$PASTA/iniciar.sh" "$INICIAR"
 
-# Código de cliente (controle de uso): perguntado aqui, gravado no .env
-codigo="${COTAI_CODIGO-}"
-if [ -z "${COTAI_CODIGO+definido}" ] && [ -z "$ja_instalado" ] && [ -r /dev/tty ]; then
-  printf "Código de cliente do CotAI (ex.: COTAI-ABCD-2345; Enter se ainda não tiver): " > /dev/tty
-  read -r codigo < /dev/tty || codigo=""
-fi
-codigo=$(printf '%s' "$codigo" | tr '[:lower:]' '[:upper:]' | tr -cd 'A-Z0-9-')
+# Grava o código no .env (perguntado lá em cima)
 [ -f "$PASTA/.env" ] || cp "$PASTA/.env.example" "$PASTA/.env"
 if [ -n "$codigo" ]; then
   if grep -q '^LICENCA=' "$PASTA/.env"; then
