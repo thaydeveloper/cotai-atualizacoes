@@ -21,7 +21,7 @@ function Abrir-CotAI {
 }
 
 Write-Host ''
-$jaInstalado = Test-Path (Join-Path $pasta 'src\main.py')
+$jaInstalado = (Test-Path (Join-Path $pasta 'src\main.py')) -or (Test-Path (Join-Path $pasta 'programa\cotai.exe'))
 if ($jaInstalado) {
   Write-Host "O CotAI ja esta instalado em $pasta : atualizando e consertando os arquivos do programa."
   Write-Host 'O .env (codigo e chave), as planilhas e a conexao do WhatsApp ficam como estao.'
@@ -51,27 +51,30 @@ try {
   }
 } catch { }
 
-# De onde baixar: um zip local (so para testar) ou o painel, com o codigo e a maquina na URL.
-$zip = if ($env:COTAI_ZIP) { $env:COTAI_ZIP } else { "$endereco/CotAI.zip?codigo=$codigo&maquina=$maquina" }
-
 $temporaria = Join-Path ([IO.Path]::GetTempPath()) ('cotai-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $temporaria | Out-Null
 try {
   $arquivo = Join-Path $temporaria 'CotAI.zip'
-  if (Test-Path $zip) {
-    Copy-Item $zip $arquivo
+  if ($env:COTAI_ZIP) {
+    Copy-Item $env:COTAI_ZIP $arquivo   # zip local (so para testar)
   } else {
+    # O pacote compilado do Windows (CotAI-win32.zip) ou, se ainda nao houver, o interpretado (CotAI.zip).
     Write-Host 'Baixando o CotAI...'
-    try {
-      Invoke-WebRequest -Uri $zip -OutFile $arquivo -UseBasicParsing
-    } catch {
+    $baixou = $false
+    foreach ($nome in @('CotAI-win32.zip', 'CotAI.zip')) {
+      try {
+        Invoke-WebRequest -Uri "$endereco/${nome}?codigo=$codigo&maquina=$maquina" -OutFile $arquivo -UseBasicParsing
+        $baixou = $true; break
+      } catch { }
+    }
+    if (-not $baixou) {
       Write-Host ''
       Write-Host 'Nao consegui baixar o CotAI. Confira o codigo de cliente (LICENCA) com o suporte do CotAI e tente de novo.'
-      throw
+      throw 'nao consegui baixar o CotAI'
     }
   }
   Expand-Archive -Path $arquivo -DestinationPath $temporaria -Force
-  if (-not (Test-Path (Join-Path $temporaria 'CotAI\src\main.py'))) { throw 'o pacote do CotAI veio incompleto; tente de novo' }
+  if (-not ((Test-Path (Join-Path $temporaria 'CotAI\src\main.py')) -or (Test-Path (Join-Path $temporaria 'CotAI\programa\cotai.exe')))) { throw 'o pacote do CotAI veio incompleto; tente de novo' }
   if ($jaInstalado) {
     # So os arquivos do programa: o pacote nao traz .env, planilhas, historico nem a sessao do WhatsApp
     Copy-Item (Join-Path $temporaria 'CotAI\*') $pasta -Recurse -Force
@@ -85,6 +88,9 @@ try {
 }
 # Se algum arquivo tiver a marca "baixado da internet", ela sai
 Get-ChildItem $pasta -Recurse -File | Unblock-File
+# Versao compilada: o programa fica num executavel (programa\cotai.exe); o codigo em src\, se tiver
+# vindo de uma instalacao interpretada, sai para nao ficar legivel.
+if (Test-Path (Join-Path $pasta 'programa\cotai.exe')) { Remove-Item (Join-Path $pasta 'src') -Recurse -Force -ErrorAction SilentlyContinue }
 
 # Grava o codigo no .env (perguntado la em cima)
 if (-not (Test-Path $arquivoEnv)) { Copy-Item (Join-Path $pasta '.env.example') $arquivoEnv }
