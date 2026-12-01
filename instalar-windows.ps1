@@ -4,16 +4,17 @@
 #
 # Baixado pelo PowerShell, o Windows nao marca o CotAI como "baixado da internet": o SmartScreen
 # nao bloqueia o "Iniciar CotAI". (Sem acentos neste arquivo: o PowerShell antigo le errado.)
-# Para testar: COTAI_ZIP (zip local), COTAI_PASTA, COTAI_CODIGO, COTAI_CHAVE_IA, COTAI_NAO_ABRIR=1, COTAI_SEM_ATALHO=1.
+# Para testar: COTAI_ZIP (zip local), COTAI_PASTA, COTAI_CODIGO, COTAI_CHAVE_IA, COTAI_NAO_ABRIR=1,
+# COTAI_SEM_ATALHO=1, COTAI_ENDERECO (outro painel).
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$endereco = 'https://github.com/thaydeveloper/cotai-atualizacoes/releases/latest/download'
+$endereco = if ($env:COTAI_ENDERECO) { $env:COTAI_ENDERECO } else { 'https://cotai-licencas.cotai-licencas.workers.dev/baixar' }
 $pasta = if ($env:COTAI_PASTA) { $env:COTAI_PASTA } else { Join-Path $env:USERPROFILE 'CotAI' }
-$zip = if ($env:COTAI_ZIP) { $env:COTAI_ZIP } else { "$endereco/CotAI.zip" }
 $iniciar = Join-Path $pasta 'Iniciar CotAI - Windows.bat'
+$arquivoEnv = Join-Path $pasta '.env'
 
 function Abrir-CotAI {
   if (-not $env:COTAI_NAO_ABRIR) { Start-Process -FilePath $iniciar -WorkingDirectory $pasta }
@@ -28,6 +29,31 @@ if ($jaInstalado) {
   Write-Host "Instalando o CotAI em $pasta ..."
 }
 
+# Codigo de cliente (controle de uso): o painel so entrega o CotAI a quem tem um codigo valido.
+# Consertando, usa o codigo que ja esta no .env; instalando, pergunta (ou COTAI_CODIGO).
+if ($null -ne $env:COTAI_CODIGO) {
+  $codigo = $env:COTAI_CODIGO
+} elseif ($jaInstalado -and (Test-Path $arquivoEnv)) {
+  $achado = Select-String -Path $arquivoEnv -Pattern '^LICENCA=(.*)$' | Select-Object -First 1
+  $codigo = if ($achado) { $achado.Matches[0].Groups[1].Value } else { '' }
+} else {
+  $codigo = Read-Host 'Codigo de cliente do CotAI (ex.: COTAI-ABCD-2345; Enter se ainda nao tiver)'
+}
+$codigo = "$codigo".ToUpper() -replace '[^A-Z0-9-]', ''
+
+# Identificador do computador (o mesmo que o CotAI calcula), para o painel conferir se o acesso vale.
+$maquina = ''
+try {
+  $guid = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid -ErrorAction Stop).MachineGuid
+  if ($guid) {
+    $bytes = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes("cotai-pc:$guid"))
+    $maquina = (($bytes | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 32)
+  }
+} catch { }
+
+# De onde baixar: um zip local (so para testar) ou o painel, com o codigo e a maquina na URL.
+$zip = if ($env:COTAI_ZIP) { $env:COTAI_ZIP } else { "$endereco/CotAI.zip?codigo=$codigo&maquina=$maquina" }
+
 $temporaria = Join-Path ([IO.Path]::GetTempPath()) ('cotai-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $temporaria | Out-Null
 try {
@@ -36,7 +62,13 @@ try {
     Copy-Item $zip $arquivo
   } else {
     Write-Host 'Baixando o CotAI...'
-    Invoke-WebRequest -Uri $zip -OutFile $arquivo -UseBasicParsing
+    try {
+      Invoke-WebRequest -Uri $zip -OutFile $arquivo -UseBasicParsing
+    } catch {
+      Write-Host ''
+      Write-Host 'Nao consegui baixar o CotAI. Confira o codigo de cliente (LICENCA) com o suporte do CotAI e tente de novo.'
+      throw
+    }
   }
   Expand-Archive -Path $arquivo -DestinationPath $temporaria -Force
   if (-not (Test-Path (Join-Path $temporaria 'CotAI\src\main.py'))) { throw 'o pacote do CotAI veio incompleto; tente de novo' }
@@ -54,12 +86,7 @@ try {
 # Se algum arquivo tiver a marca "baixado da internet", ela sai
 Get-ChildItem $pasta -Recurse -File | Unblock-File
 
-# Codigo de cliente (controle de uso): perguntado aqui, gravado no .env
-if ($null -ne $env:COTAI_CODIGO) { $codigo = $env:COTAI_CODIGO }
-elseif ($jaInstalado) { $codigo = '' }  # consertando: o codigo que ja estava no .env fica
-else { $codigo = Read-Host 'Codigo de cliente do CotAI (ex.: COTAI-ABCD-2345; Enter se ainda nao tiver)' }
-$codigo = "$codigo".ToUpper() -replace '[^A-Z0-9-]', ''
-$arquivoEnv = Join-Path $pasta '.env'
+# Grava o codigo no .env (perguntado la em cima)
 if (-not (Test-Path $arquivoEnv)) { Copy-Item (Join-Path $pasta '.env.example') $arquivoEnv }
 if ($codigo) {
   $semBom = New-Object System.Text.UTF8Encoding $false
