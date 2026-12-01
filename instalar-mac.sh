@@ -19,7 +19,7 @@ abrir() {
 
 echo
 ja_instalado=""
-if [ -f "$PASTA/src/main.py" ]; then
+if [ -f "$PASTA/src/main.py" ] || [ -f "$PASTA/programa/cotai" ]; then
   ja_instalado=1
   echo "O CotAI já está instalado em $PASTA: atualizando e consertando os arquivos do programa."
   echo "O .env (código e chave), as planilhas e a conexão do WhatsApp ficam como estão."
@@ -45,26 +45,30 @@ uuid=$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'"' '/IOPlatform
 maquina=""
 [ -n "$uuid" ] && maquina=$(printf 'cotai-pc:%s' "$uuid" | shasum -a 256 | cut -c1-32)
 
-# De onde baixar: um zip local (só para testar) ou o painel, com o código e a máquina na URL.
-if [ -n "$COTAI_ZIP" ]; then
-  ZIP="$COTAI_ZIP"
-else
-  ZIP="$ENDERECO/CotAI.zip?codigo=$codigo&maquina=$maquina"
-fi
+# Qual pacote baixar: o compilado deste sistema (o programa dentro de um executável) ou, se ainda não
+# houver, o interpretado (CotAI.zip, da versão-ponte). O compilado tem a plataforma no nome.
+plataforma="darwin-$(uname -m)"   # darwin-arm64 (Apple Silicon) ou darwin-x86_64 (Intel)
 
 temporaria=$(mktemp -d)
 trap 'rm -rf "$temporaria"' EXIT
-if [ -f "$ZIP" ]; then
-  cp "$ZIP" "$temporaria/CotAI.zip"
+if [ -n "$COTAI_ZIP" ]; then
+  cp "$COTAI_ZIP" "$temporaria/CotAI.zip"   # zip local (só para testar)
 else
-  if ! curl -fSL --progress-bar "$ZIP" -o "$temporaria/CotAI.zip"; then
+  baixou=""
+  for nome in "CotAI-$plataforma.zip" "CotAI.zip"; do
+    if curl -fSL --progress-bar "$ENDERECO/$nome?codigo=$codigo&maquina=$maquina" -o "$temporaria/CotAI.zip"; then
+      baixou=1; break
+    fi
+  done
+  if [ -z "$baixou" ]; then
     echo
     echo "Não consegui baixar o CotAI. Confira o código de cliente (LICENCA) com o suporte do CotAI e tente de novo."
     exit 1
   fi
 fi
 ditto -x -k "$temporaria/CotAI.zip" "$temporaria/extraido"
-[ -f "$temporaria/extraido/CotAI/src/main.py" ] || { echo "O pacote do CotAI veio incompleto. Tente de novo."; exit 1; }
+[ -f "$temporaria/extraido/CotAI/src/main.py" ] || [ -f "$temporaria/extraido/CotAI/programa/cotai" ] ||
+  { echo "O pacote do CotAI veio incompleto. Tente de novo."; exit 1; }
 if [ -n "$ja_instalado" ]; then
   # Só os arquivos do programa: o pacote não traz .env, planilhas, histórico nem a sessão do WhatsApp
   ditto "$temporaria/extraido/CotAI" "$PASTA"
@@ -74,6 +78,9 @@ else
 fi
 xattr -dr com.apple.quarantine "$PASTA" 2>/dev/null || true
 chmod +x "$PASTA/iniciar.sh" "$INICIAR"
+# Versão compilada: o programa fica num executável (programa/cotai); o código em src/, se tiver vindo
+# de uma instalação interpretada, sai para não ficar legível.
+[ -f "$PASTA/programa/cotai" ] && { chmod +x "$PASTA/programa/cotai"; rm -rf "$PASTA/src"; }
 
 # Grava o código no .env (perguntado lá em cima)
 [ -f "$PASTA/.env" ] || cp "$PASTA/.env.example" "$PASTA/.env"
